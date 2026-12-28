@@ -1,5 +1,4 @@
 from datetime import date, timedelta
-import json
 import os
 from pathlib import Path
 import re
@@ -12,7 +11,6 @@ from dataStorage2megaNZ import MegaNZClient
 
 # Matches YYYY-MM-DD, YYYY_MM_DD, or YYYYMMDD inside a filename.
 DATE_IN_FILENAME_RE = re.compile(r"(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)")
-DEFAULT_CREDENTIAL_FILE = Path(__file__).with_name("megaNZ_credential.json")
 
 
 def parse_date_from_filename(filename: str) -> Optional[date]:
@@ -31,19 +29,9 @@ def get_mega_credentials() -> tuple[str, str]:
     if email and password:
         return email, password
 
-    cred_path = Path(os.getenv("MEGA_CREDENTIAL_FILE", str(DEFAULT_CREDENTIAL_FILE)))
-    if cred_path.exists():
-        with cred_path.open("r", encoding="utf-8") as f:
-            credential = json.load(f)
-        # Matches the format used in dataStorage2megaNZ.py
-        if "yahoo" in credential:
-            return credential["yahoo"]["username"], credential["yahoo"]["password"]
-        if "username" in credential and "password" in credential:
-            return credential["username"], credential["password"]
-
     raise ValueError(
         "MEGA credentials not found. Set MEGA_EMAIL and MEGA_PASSWORD environment "
-        "variables, or provide megaNZ_credential.json."
+        "variables (for example in .env and run with `uv run --env-file .env`)."
     )
 
 

@@ -1,6 +1,5 @@
 import logging
 from mega import Mega
-import json
 import os
 
 class MegaNZClient:
@@ -132,11 +131,8 @@ class MegaNZClient:
                 logging.error("\nTechnical Detail: The server sent a non-JSON response. Check DEBUG logs.")
 
 if __name__ == "__main__":
-    
-    with open("telegram/megaNZ_credential.json", "r") as f:
-        credential = json.load(f)
-    email = credential["yahoo"]["username"]
-    password = credential["yahoo"]["password"]
+    email = os.getenv("MEGA_EMAIL")
+    password = os.getenv("MEGA_PASSWORD")
     
     if email and password:
         client = MegaNZClient(email, password)
