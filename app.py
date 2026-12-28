@@ -4,14 +4,14 @@ import re
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Optional
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import streamlit as st
+from mega.errors import RequestError, ValidationError
 from rapidfuzz import fuzz
 
-from dataStorage2megaNZ import MegaNZClient
+from dataStorage2megaNZ import MegaNotLoggedInError, MegaNZClient
 
 # Matches YYYY-MM-DD, YYYY_MM_DD, or YYYYMMDD inside a filename.
 DATE_IN_FILENAME_RE = re.compile(r"(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)")
@@ -20,7 +20,7 @@ MAX_DATAMUSE_TERMS = 10
 FUZZY_MATCH_SCORE = 80
 
 
-def parse_date_from_filename(filename: str) -> Optional[date]:
+def parse_date_from_filename(filename: str) -> date | None:
     for match in DATE_IN_FILENAME_RE.finditer(filename):
         year, month, day = map(int, match.groups())
         try:
@@ -175,7 +175,9 @@ def main() -> None:
         start_date = end_date = date_range
 
     if not st.button("Search", type="primary"):
-        st.caption("Enter a keyword (optional), pick a date range, and click **Search**.")
+        st.caption(
+            "Enter a keyword (optional), pick a date range, and click **Search**."
+        )
         return
 
     if start_date > end_date:
@@ -184,13 +186,18 @@ def main() -> None:
 
     try:
         all_md_files = list_markdown_files()
-    except Exception as exc:
+    except (
+        MegaNotLoggedInError,
+        RequestError,
+        ValidationError,
+        RuntimeError,
+        ValueError,
+        OSError,
+    ) as exc:
         st.error(f"Could not read files from MEGA: {exc}")
         return
 
-    matching_files = [
-        f for f in all_md_files if start_date <= f["date"] <= end_date
-    ]
+    matching_files = [f for f in all_md_files if start_date <= f["date"] <= end_date]
 
     if not matching_files:
         st.info(f"No markdown files found between {start_date} and {end_date}.")
