@@ -6,3 +6,6 @@ dependencies = [
     "mega-py>=1.0.8",
     "streamlit>=1.40",
 ]
+
+[tool.uv]
+override-dependencies = ["tenacity>=8.2"]
