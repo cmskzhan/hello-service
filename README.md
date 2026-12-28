@@ -55,3 +55,7 @@ docker run --rm --env-file .env -p 8501:8501 hello-service
 ```
 
 Open <http://localhost:8501>. The app listens on `0.0.0.0:8501` inside the container and runs as a non-root user.
+
+
+## CI requirements
+for CI to work, github action secrets must be set for ECR_REPOSITORY and AWS_ROLE_ARN so that the action can push to ECR and assume the role to deploy to ECS.
