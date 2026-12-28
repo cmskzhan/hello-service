@@ -1,16 +1,23 @@
-from datetime import date, timedelta
+import json
 import os
-from pathlib import Path
 import re
 import tempfile
+from datetime import date, timedelta
+from pathlib import Path
 from typing import Optional
+from urllib.parse import urlencode
+from urllib.request import urlopen
 
 import streamlit as st
+from rapidfuzz import fuzz
 
 from dataStorage2megaNZ import MegaNZClient
 
 # Matches YYYY-MM-DD, YYYY_MM_DD, or YYYYMMDD inside a filename.
 DATE_IN_FILENAME_RE = re.compile(r"(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)")
+DATAMUSE_API_URL = "https://api.datamuse.com/words"
+MAX_DATAMUSE_TERMS = 10
+FUZZY_MATCH_SCORE = 80
 
 
 def parse_date_from_filename(filename: str) -> Optional[date]:
@@ -82,14 +89,61 @@ def download_markdown_content(file_id: str, file_name: str) -> str:
         return Path(downloaded_path).read_text(encoding="utf-8", errors="replace")
 
 
-def grep_lines(content: str, keyword: str) -> list[str]:
-    needle = keyword.strip().lower()
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_datamuse_terms(keyword: str) -> tuple[str, ...]:
+    needle = keyword.strip().casefold()
+    if not needle:
+        return ()
+
+    query = urlencode({"ml": needle, "max": MAX_DATAMUSE_TERMS * 2})
+    try:
+        with urlopen(f"{DATAMUSE_API_URL}?{query}", timeout=5) as response:
+            results = json.loads(response.read())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Datamuse request failed: {exc}") from exc
+
+    if not isinstance(results, list):
+        raise TypeError("Datamuse returned an invalid response.")
+
+    terms = []
+    for result in results:
+        if not isinstance(result, dict) or not isinstance(result.get("word"), str):
+            raise TypeError("Datamuse returned an invalid word entry.")
+        term = result["word"].strip().casefold()
+        if len(term) < 4 or term == needle or term in terms:
+            continue
+        terms.append(term)
+        if len(terms) == MAX_DATAMUSE_TERMS:
+            break
+    return tuple(terms)
+
+
+def grep_lines(
+    content: str, keyword: str, related_terms: tuple[str, ...] = ()
+) -> list[str]:
+    needle = keyword.strip().casefold()
+    terms = tuple(
+        dict.fromkeys(
+            term.strip().casefold() for term in (needle, *related_terms) if term.strip()
+        )
+    )
     matches = []
     for line in content.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
-        if not needle or needle in stripped.lower():
+        normalized_line = stripped.casefold()
+        if not needle or any(
+            term in normalized_line
+            or (
+                len(term) >= 4
+                and fuzz.partial_ratio(
+                    term, normalized_line, score_cutoff=FUZZY_MATCH_SCORE
+                )
+                >= FUZZY_MATCH_SCORE
+            )
+            for term in terms
+        ):
             matches.append(stripped)
     return matches
 
@@ -142,13 +196,25 @@ def main() -> None:
         st.info(f"No markdown files found between {start_date} and {end_date}.")
         return
 
+    related_terms: tuple[str, ...] = ()
+    if keyword.strip():
+        try:
+            related_terms = get_datamuse_terms(keyword)
+        except (RuntimeError, TypeError) as exc:
+            st.warning(
+                f"Could not expand the search with Datamuse: {exc} "
+                "Continuing with the entered keyword."
+            )
+        if related_terms:
+            st.caption(f"Related terms: {', '.join(related_terms)}")
+
     total_matches = 0
     results_by_file: list[tuple[dict, list[str]]] = []
 
     with st.spinner(f"Searching {len(matching_files)} file(s)..."):
         for file_meta in matching_files:
             content = download_markdown_content(file_meta["id"], file_meta["name"])
-            lines = grep_lines(content, keyword)
+            lines = grep_lines(content, keyword, related_terms)
             if lines:
                 results_by_file.append((file_meta, lines))
                 total_matches += len(lines)
