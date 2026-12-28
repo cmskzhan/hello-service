@@ -1,5 +1,9 @@
+import json
 from datetime import date
+from io import BytesIO
+from urllib.parse import parse_qs, urlparse
 
+import app
 from app import grep_lines, parse_date_from_filename
 
 
@@ -26,5 +30,41 @@ def test_grep_lines_matches_case_insensitively_and_ignores_blank_lines() -> None
     assert grep_lines(content, " FRANCE ") == ["France wins", "france report"]
 
 
+def test_grep_lines_matches_related_terms() -> None:
+    content = "French report\nGallic history\nOther news"
+
+    assert grep_lines(content, "France", ("french", "gallic")) == [
+        "French report",
+        "Gallic history",
+    ]
+
+
+def test_grep_lines_matches_typo_tolerantly() -> None:
+    assert grep_lines("Frnace report\nSpain report", "France") == ["Frnace report"]
+
+
 def test_grep_lines_with_empty_keyword_returns_all_nonblank_lines() -> None:
     assert grep_lines(" first \n\n second ", "") == ["first", "second"]
+
+
+def test_get_datamuse_terms_requests_meaning_related_terms(monkeypatch) -> None:
+    def fake_urlopen(url: str, timeout: int) -> BytesIO:
+        parsed_url = urlparse(url)
+        assert parsed_url.netloc == "api.datamuse.com"
+        assert timeout == 5
+        assert parse_qs(parsed_url.query) == {"ml": ["france"], "max": ["20"]}
+        return BytesIO(
+            json.dumps(
+                [
+                    {"word": "France"},
+                    {"word": "Gallic"},
+                    {"word": "fr"},
+                    {"word": "Francophone"},
+                ]
+            ).encode()
+        )
+
+    monkeypatch.setattr(app, "urlopen", fake_urlopen)
+    app.get_datamuse_terms.clear()
+
+    assert app.get_datamuse_terms(" France ") == ("gallic", "francophone")

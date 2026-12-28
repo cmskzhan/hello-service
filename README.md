@@ -1,6 +1,8 @@
 # News Search
 
 A Streamlit app that searches dated Markdown files stored in MEGA.
+Search expands the entered term with related words from the Datamuse API and uses
+RapidFuzz for typo-tolerant matching.
 
 ## Requirements
 
@@ -17,6 +19,11 @@ The app requires both variables to connect to MEGA:
 - `MEGA_PASSWORD` — MEGA account password
 
 Keep these credentials private. Do not commit them to the repository.
+
+Datamuse currently accepts requests without an API key. Its API documentation
+announces that a key will be required starting February 1, 2027; the current
+integration does not yet send an API key, so it will need an authentication update
+before that date.
 
 ## Run locally
 
