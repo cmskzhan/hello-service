@@ -16,7 +16,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY --chown=appuser:appuser app.py dataStorage2megaNZ.py ./
 
-USER appuser
+USER 10001
 
 EXPOSE 8501
 
