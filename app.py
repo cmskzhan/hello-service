@@ -150,7 +150,7 @@ def grep_lines(
 
 def main() -> None:
     st.set_page_config(page_title="News Search", layout="wide")
-    st.title("News Search")
+    st.title("NYT and FT News Search")
 
     default_end = date.today()
     default_start = default_end - timedelta(days=7)
