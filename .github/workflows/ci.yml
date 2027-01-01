@@ -44,6 +44,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
 
     steps:
       - name: Checkout code
@@ -84,3 +86,81 @@ jobs:
           DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "${ECR_REPOSITORY}:${IMAGE_TAG}" | cut -d'@' -f2)"
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "Pushed ${ECR_REPOSITORY}@${DIGEST}"
+
+  promote-dev:
+    name: Open & Auto-Merge Dev Digest PR
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Generate GitHub App token for myIDP
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.MYIDP_GITHUB_APP_ID }}
+          private-key: ${{ secrets.MYIDP_GITHUB_APP_PRIVATE_KEY }}
+          owner: cmskzhan
+          repositories: myIDP
+
+      - name: Checkout myIDP platform repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: cmskzhan/myIDP
+          ref: master
+          path: myidp
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Update dev image digest
+        id: update
+        working-directory: myidp
+        env:
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+          VALUES_FILE: apps-gitops/dev/hello-service/values.yaml
+        run: |
+          set -euo pipefail
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid image digest: ${DIGEST}" >&2
+            exit 1
+          fi
+          sed -i -E "s|^([[:space:]]*digest:[[:space:]]*).*$|\1${DIGEST}|" "${VALUES_FILE}"
+          if git diff --quiet -- "${VALUES_FILE}"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Digest already up to date (${DIGEST})."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff -- "${VALUES_FILE}"
+          fi
+
+      - name: Open and merge digest PR
+        if: steps.update.outputs.changed == 'true'
+        working-directory: myidp
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+          SOURCE_SHA: ${{ github.sha }}
+          VALUES_FILE: apps-gitops/dev/hello-service/values.yaml
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${SOURCE_SHA:0:7}"
+          BRANCH="chore/promote-hello-service-dev-${SHORT_SHA}"
+
+          git config user.name "myidp-digest-bot-cmskzhan[bot]"
+          git config user.email "myidp-digest-bot-cmskzhan[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git add "${VALUES_FILE}"
+          git commit -m "chore(dev): promote hello-service to ${DIGEST:0:19} (${SHORT_SHA})"
+          git push origin "${BRANCH}"
+
+          PR_URL="$(gh pr create \
+            --repo cmskzhan/myIDP \
+            --base master \
+            --head "${BRANCH}" \
+            --title "chore(dev): promote hello-service (${SHORT_SHA})" \
+            --body "Digest-only promotion for \`hello-service\` in \`dev\`.\n\n- Source commit: \`${SOURCE_SHA}\`\n- Image digest: \`${DIGEST}\`\n- Updated file: \`${VALUES_FILE}\`")"
+
+          echo "Opened PR: ${PR_URL}"
+          gh pr merge "${PR_URL}" --auto --squash --delete-branch \
+            || gh pr merge "${PR_URL}" --squash --delete-branch
